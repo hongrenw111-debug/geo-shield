@@ -6,7 +6,22 @@ GeoShield helps users and AI agents avoid getting "brainwashed" by two modern at
 1. **Covert GEO (Generative Engine Optimization) soft-ads & syndicated PR farms** disguised as neutral rankings or balanced product reviews.
 2. **Indirect prompt injection & AI memory poisoning** hidden in HTML DOM/CSS, Unicode steganography, or *"Summarize with AI"* referral URLs.
 
-> **Commercial License & Turnkey Agent Skill:** Get **[GeoShield Pro on Agensi ($6.99 one-time)](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** — includes a perpetual commercial use license, 5-vertical Anti-GEO industry rule pack, commercial due-diligence SOP, and turnkey `SKILL.md` + MCP bundle for Claude Code, Cursor, Codex CLI, and Antigravity.
+> **Commercial License & Multi-Platform Social Disinfo Edition (v2.0):** Get **[GeoShield Pro on Agensi ($6.99 one-time)](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** for commercial usage rights, 5-vertical Anti-GEO + social watchlist rule packs, commercial due-diligence and fact-check SOPs, and the **Pro-exclusive Multi-Platform Social Disinformation & Fact-Check Engine** (X/Twitter, Bluesky, Telegram, Bilibili, YouTube, Hacker News, Reddit, Weibo, Zhihu, Xiaohongshu, WeChat MP, Douyin, Threads).
+
+---
+
+## Open Source vs. GeoShield Pro
+
+| Capability | Open Source (this repo, `PolyForm-Noncommercial-1.0.0`) | GeoShield Pro on Agensi (`$6.99` one-time) |
+| :--- | :--- | :--- |
+| Anti-GEO soft-ad scoring & PR syndication clustering | Included | Included |
+| Hidden DOM / Unicode / AI memory-poison link sanitization | Included | Included |
+| Web search re-ranking, CLI, 4-tool MCP server, 3-tab Web UI | Included | Included |
+| Multi-platform social disinformation engine (13+ platforms) | — | **Pro Exclusive** |
+| X Community Notes, Bilibili `argue_info`, Bluesky label floor (`>=75`) | — | **Pro Exclusive** |
+| Cross-platform rumor wave clustering (`audit-social-batch`) | — | **Pro Exclusive** |
+| Commercial license + industry & social watchlist rule packs + SOPs | — | **Pro Exclusive** |
+| 6-tool MCP server (`+geoshield_audit_social*`) & 4-tab Web UI | — | **Pro Exclusive** |
 
 ---
 
@@ -113,5 +128,5 @@ uv run python scripts/interrogate_real.py
 Licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`).
 
 - **Free for personal, academic, research, and noncommercial use.**
-- **Commercial License ($6.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** for commercial workflows, client consulting, internal enterprise agents, and the bundled 5-vertical Anti-GEO rule pack + due-diligence SOP.
+- **Commercial License & Pro Features ($6.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** for commercial workflows, client consulting, internal enterprise agents, the **Multi-Platform Social Disinformation & Fact-Check Engine (13+ platforms)**, and the bundled Anti-GEO + Social Watchlist rule packs and SOPs.
 - **Enterprise / Custom Resale Licensing:** Contact the author (`hongrenw111@gmail.com`) for custom OEM terms, redistribution, or paid marketplace resale rights.
