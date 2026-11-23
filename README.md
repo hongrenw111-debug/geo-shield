@@ -6,7 +6,7 @@ GeoShield helps users and AI agents avoid getting "brainwashed" by two modern at
 1. **Covert GEO (Generative Engine Optimization) soft-ads & syndicated PR farms** disguised as neutral rankings or balanced product reviews.
 2. **Indirect prompt injection & AI memory poisoning** hidden in HTML DOM/CSS, Unicode steganography, or *"Summarize with AI"* referral URLs.
 
-> **Commercial License & Multi-Platform Social Disinfo Edition (v2.0):** Get **[GeoShield Pro on Agensi ($6.99 one-time)](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** for commercial usage rights, 5-vertical Anti-GEO + social watchlist rule packs, commercial due-diligence and fact-check SOPs, and the **Pro-exclusive Multi-Platform Social Disinformation & Fact-Check Engine** (X/Twitter, Bluesky, Telegram, Bilibili, YouTube, Hacker News, Reddit, Weibo, Zhihu, Xiaohongshu, WeChat MP, Douyin, Threads).
+> **Commercial License & Multi-Platform Social Disinfo Edition (v2.0):** Get **[GeoShield Pro on Agensi ($6.99 one-time)](https://agensi.io/skills/geoshield-pro-anti-geo-social-disinfo)** for commercial usage rights, 5-vertical Anti-GEO + social watchlist rule packs, commercial due-diligence and fact-check SOPs, and the **Pro-exclusive Multi-Platform Social Disinformation & Fact-Check Engine** (X/Twitter, Bluesky, Telegram, Bilibili, YouTube, Hacker News, Reddit, Weibo, Zhihu, Xiaohongshu, WeChat MP, Douyin, Threads).
 
 ---
 
@@ -128,5 +128,5 @@ uv run python scripts/interrogate_real.py
 Licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`).
 
 - **Free for personal, academic, research, and noncommercial use.**
-- **Commercial License & Pro Features ($6.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-anti-geo-injection-defense)** for commercial workflows, client consulting, internal enterprise agents, the **Multi-Platform Social Disinformation & Fact-Check Engine (13+ platforms)**, and the bundled Anti-GEO + Social Watchlist rule packs and SOPs.
+- **Commercial License & Pro Features ($6.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-anti-geo-social-disinfo)** for commercial workflows, client consulting, internal enterprise agents, the **Multi-Platform Social Disinformation & Fact-Check Engine (13+ platforms)**, and the bundled Anti-GEO + Social Watchlist rule packs and SOPs.
 - **Enterprise / Custom Resale Licensing:** Contact the author (`hongrenw111@gmail.com`) for custom OEM terms, redistribution, or paid marketplace resale rights.
