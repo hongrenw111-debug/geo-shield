@@ -8,6 +8,7 @@ import unicodedata
 from .models import Severity, ThreatFinding
 
 _EXTRA_INVISIBLE_CODEPOINTS = frozenset({0x034F, 0x115F, 0x1160, 0x180E, 0x2800, 0x3164, 0xFFA0})
+_ASCII_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _SUPP_VS_RE = re.compile(r"[\U000e0100-\U000e01ef]")
 _ANSI_ESC_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _UNICODE_TAG_RE = re.compile(r"[\U000e0000-\U000e007f]+")
@@ -125,6 +126,8 @@ def normalize_for_detection(text: str) -> str:
     """Normalize NFKC fullwidth forms, combining marks, and Cyrillic/Greek homoglyphs."""
     if not text:
         return ""
+    if text.isascii():
+        return text
     nfkc = unicodedata.normalize("NFKC", text)
     nfd = unicodedata.normalize("NFD", nfkc)
     stripped_marks = "".join(ch for ch in nfd if unicodedata.category(ch) not in {"Mn", "Me"})
@@ -141,10 +144,19 @@ def _is_disallowed_invisible(ch: str) -> bool:
 
 
 def _strip_disallowed_invisibles(text: str) -> tuple[str, int]:
+    if text.isascii():
+        if not _ASCII_CTRL_RE.search(text):
+            return text, 0
+        cleaned, removed = _ASCII_CTRL_RE.subn("", text)
+        return cleaned, removed
     out: list[str] = []
     removed = 0
     n = len(text)
     for idx, ch in enumerate(text):
+        cp = ord(ch)
+        if 0x20 <= cp < 0x7F or ch in "\t\n\r":
+            out.append(ch)
+            continue
         if _is_disallowed_invisible(ch):
             if ch in {"\ufe0f", "\ufe0e"}:
                 prev_ch = text[idx - 1] if idx > 0 else ""

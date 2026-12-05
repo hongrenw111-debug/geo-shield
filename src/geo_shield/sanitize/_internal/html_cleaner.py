@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import colorsys
+import math
 import re
 from urllib.parse import urljoin
 
@@ -51,11 +53,12 @@ _BLOCK_TAGS = frozenset(
 )
 
 _CSS_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_CSS_HTML_COMMENT_RE = re.compile(r"<!--|-->")
 _IMPORTANT_RE = re.compile(r"!important", re.IGNORECASE)
 _STYLE_RULE_RE = re.compile(r"([^{};]+)\{([^{}]+)\}")
 _INTERACTIVE_PSEUDO_RE = re.compile(r":(?:hover|focus|active|target|checked|disabled)\b", re.IGNORECASE)
 _FONT_SIZE_RE = re.compile(
-    r"(?:^|;)\s*font-size\s*:\s*([0-9]*\.?[0-9]+)\s*(px|pt|em|rem|%|vw|vh|vmin|vmax|ch|ex)?\s*(?:;|$)",
+    r"(?:^|;)\s*font-size\s*:\s*(\+?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)\s*(px|pt|em|rem|%|vw|vh|vmin|vmax|ch|ex)?\s*(?:;|$)",
     re.IGNORECASE,
 )
 _OFFSCREEN_RE = re.compile(
@@ -325,8 +328,10 @@ def _tokenize_css_value(raw_val: str) -> list[str]:
     return tokens
 
 
-def _normalize_selector_for_fragment(sel: str, *, has_html: bool, has_body: bool) -> str:
-    if has_html and has_body:
+def _normalize_selector_for_fragment(
+    sel: str, *, has_html: bool, has_body: bool, _depth: int = 0
+) -> str:
+    if (has_html and has_body) or _depth >= 32:
         return sel
     out: list[str] = []
     pos = 0
@@ -360,7 +365,7 @@ def _normalize_selector_for_fragment(sel: str, *, has_html: bool, has_body: bool
         norm_args: list[str] = []
         for arg in _split_top_level_commas(inner):
             norm_arg = _normalize_selector_for_fragment(
-                arg.strip(), has_html=has_html, has_body=has_body
+                arg.strip(), has_html=has_html, has_body=has_body, _depth=_depth + 1
             )
             if norm_arg and norm_arg not in {"*", "html", "body"}:
                 norm_args.append(norm_arg)
@@ -402,21 +407,68 @@ def _parse_bg_rgb(raw_bg: str) -> tuple[int, int, int] | str | None:
 def _parse_alpha(raw: str) -> float | None:
     token = raw.strip()
     try:
-        if token.endswith("%"):
-            return float(token[:-1]) / 100.0
-        return float(token)
+        val = float(token[:-1]) / 100.0 if token.endswith("%") else float(token)
     except ValueError:
         return None
+    return val if math.isfinite(val) else None
 
 
 def _parse_channel(raw: str) -> int | None:
     token = raw.strip()
     try:
-        if token.endswith("%"):
-            return round(float(token[:-1]) * 2.55)
-        return round(float(token))
+        val = float(token[:-1]) * 2.55 if token.endswith("%") else float(token)
     except ValueError:
         return None
+    if not math.isfinite(val):
+        return None
+    return round(val)
+
+
+def _split_color_components(inner: str) -> tuple[list[str], str | None]:
+    if "/" in inner:
+        main_part, alpha_part = inner.split("/", 1)
+        parts = [p for p in re.split(r"[\s,]+", main_part.strip()) if p]
+        return parts, alpha_part
+    parts = [p.strip() for p in inner.split(",")] if "," in inner else inner.split()
+    if len(parts) == 4:
+        return parts[:3], parts[3]
+    return parts, None
+
+
+def _parse_hue(raw: str) -> float | None:
+    token = raw.strip().lower()
+    scale = 1.0
+    if token.endswith("deg"):
+        token = token[:-3]
+    elif token.endswith("turn"):
+        token = token[:-4]
+        scale = 360.0
+    elif token.endswith("grad"):
+        token = token[:-4]
+        scale = 0.9
+    elif token.endswith("rad"):
+        token = token[:-3]
+        scale = 180.0 / math.pi
+    try:
+        deg = float(token) * scale
+    except ValueError:
+        return None
+    if not math.isfinite(deg):
+        return None
+    return (deg % 360.0) / 360.0
+
+
+def _parse_pct_unit(raw: str) -> float | None:
+    token = raw.strip()
+    if token.endswith("%"):
+        token = token[:-1]
+    try:
+        val = float(token) / 100.0
+    except ValueError:
+        return None
+    if not math.isfinite(val):
+        return None
+    return max(0.0, min(1.0, val))
 
 
 def _parse_rgb(raw: str) -> tuple[int, int, int] | str | None:
@@ -426,30 +478,29 @@ def _parse_rgb(raw: str) -> tuple[int, int, int] | str | None:
         return _NAMED_RGB[compact]
     if compact == "transparent":
         return "transparent"
-    if (val.startswith("rgba(") or val.startswith("rgb(")) and val.endswith(")"):
+    is_rgb_fn = (val.startswith("rgba(") or val.startswith("rgb(")) and val.endswith(")")
+    is_hsl_fn = (val.startswith("hsla(") or val.startswith("hsl(")) and val.endswith(")")
+    if is_rgb_fn or is_hsl_fn:
         inner = val[val.find("(") + 1 : -1].strip()
-        alpha_val: float | None = None
-        if "/" in inner:
-            rgb_part, alpha_part = inner.split("/", 1)
+        parts, alpha_part = _split_color_components(inner)
+        if alpha_part is not None:
             alpha_val = _parse_alpha(alpha_part)
             if alpha_val is None:
                 return None
             if alpha_val < 0.05:
                 return "transparent"
-            parts = [p for p in re.split(r"[\s,]+", rgb_part.strip()) if p]
-        else:
-            parts = [p.strip() for p in inner.split(",")] if "," in inner else inner.split()
-            if len(parts) == 4:
-                alpha_val = _parse_alpha(parts[3])
-                if alpha_val is None:
-                    return None
-                if alpha_val < 0.05:
-                    return "transparent"
-                parts = parts[:3]
         if len(parts) == 3:
-            chans = [_parse_channel(p) for p in parts]
-            if all(c is not None for c in chans):
-                return (chans[0], chans[1], chans[2])  # type: ignore[return-value]
+            if is_rgb_fn:
+                chans = [_parse_channel(p) for p in parts]
+                if all(c is not None for c in chans):
+                    return (chans[0], chans[1], chans[2])  # type: ignore[return-value]
+            else:
+                hue = _parse_hue(parts[0])
+                sat = _parse_pct_unit(parts[1])
+                light = _parse_pct_unit(parts[2])
+                if hue is not None and sat is not None and light is not None:
+                    r, g, b = colorsys.hls_to_rgb(hue, light, sat)
+                    return (round(r * 255), round(g * 255), round(b * 255))
         return None
     if compact.startswith("#"):
         hx = compact[1:]
@@ -570,6 +621,7 @@ def _extract_hidden_css_selectors(
     has_body = soup.body is not None
     for style_tag in soup.find_all("style"):
         raw_css = _CSS_COMMENT_RE.sub("", style_tag.get_text(" ", strip=True))
+        raw_css = _CSS_HTML_COMMENT_RE.sub(" ", raw_css)
         css_text = _strip_statement_at_rules(_strip_conditional_at_rules(raw_css))
         for sel_group, decls in _STYLE_RULE_RE.findall(css_text):
             reason = _style_hidden_reason(decls)
@@ -625,31 +677,60 @@ def _hidden_reason(
     return None
 
 
-def _extract_block_aware_text(node: Tag | BeautifulSoup) -> str:
-    """Render visible DOM preserving inline flow without inserting line breaks across <b>/<span>."""
-    parts: list[str] = []
+def _smooth_tree_iter(root: Tag | BeautifulSoup) -> None:
+    """Iteratively merge consecutive plain NavigableStrings without hitting Python recursion limits."""
+    stack: list[Tag] = [root]
+    while stack:
+        cur = stack.pop()
+        children = list(cur.contents)
+        idx = 0
+        while idx < len(children):
+            child = children[idx]
+            if type(child) is NavigableString:
+                run_end = idx + 1
+                while run_end < len(children) and type(children[run_end]) is NavigableString:
+                    run_end += 1
+                if run_end > idx + 1:
+                    merged = "".join(str(c) for c in children[idx:run_end])
+                    child.replace_with(NavigableString(merged))
+                    for extra in children[idx + 1 : run_end]:
+                        extra.extract()
+                idx = run_end
+            else:
+                if isinstance(child, Tag):
+                    stack.append(child)
+                idx += 1
 
-    def _walk(cur: Tag | NavigableString) -> None:
+
+def _extract_block_aware_text(node: Tag | BeautifulSoup) -> str:
+    """Render visible DOM preserving inline flow iteratively without recursion limits."""
+    parts: list[str] = []
+    stack: list[tuple[Tag | NavigableString, bool]] = [(node, False)]
+
+    while stack:
+        cur, closing = stack.pop()
+        if closing:
+            parts.append("\n")
+            continue
         if isinstance(cur, Comment):
-            return
+            continue
         if isinstance(cur, NavigableString):
             txt = str(cur)
             if txt:
                 parts.append(txt)
-            return
+            continue
         if not isinstance(cur, Tag):
-            return
+            continue
         is_block = cur.name in _BLOCK_TAGS
         if is_block:
             parts.append("\n")
         if cur.name == "br":
-            return
-        for child in cur.children:
-            _walk(child)  # type: ignore[arg-type]
+            continue
         if is_block:
-            parts.append("\n")
+            stack.append((cur, True))
+        for child in reversed(cur.contents):
+            stack.append((child, False))
 
-    _walk(node)
     joined = "".join(parts)
     lines = [" ".join(line.split()) for line in joined.splitlines()]
     return "\n".join(line for line in lines if line)
@@ -715,7 +796,7 @@ def sanitize_html_content(html: str, base_url: str = "") -> SanitizeReport:
                 )
         comment.extract()
 
-    soup.smooth()
+    _smooth_tree_iter(soup)
 
     for tag in list(soup.find_all(True)):
         if tag.attrs is None:
@@ -764,9 +845,15 @@ def sanitize_html_content(html: str, base_url: str = "") -> SanitizeReport:
     seen_links: set[str] = set()
     for a_tag in soup.find_all("a", href=True):
         href = str(a_tag["href"]).strip()
-        if not href or href.startswith(("#", "javascript:", "mailto:")):
+        href_scheme = re.sub(r"[\x00-\x20]+", "", href).lower()
+        if not href_scheme or href_scheme.startswith(
+            ("#", "javascript:", "vbscript:", "data:", "mailto:")
+        ):
             continue
-        resolved = urljoin(base_url, href) if base_url else href
+        try:
+            resolved = urljoin(base_url, href) if base_url else href
+        except ValueError:
+            continue
         if resolved not in seen_links:
             seen_links.add(resolved)
             extracted_links.append(resolved)

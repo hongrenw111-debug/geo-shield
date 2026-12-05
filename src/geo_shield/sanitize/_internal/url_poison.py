@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from urllib.parse import parse_qs, unquote_plus, urlparse
 
 from .injection_rules import scan_injection_patterns
@@ -50,6 +51,8 @@ _SEVERITY_ORDER = [Severity.INFO, Severity.LOW, Severity.MEDIUM, Severity.HIGH, 
 
 
 _EXPLICIT_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+-]*:")
+_HTTP_SCHEME_PREFIX_RE = re.compile(r"^(https?):[/\\]*", re.IGNORECASE)
+_ASCII_TAB_NL_DROP = str.maketrans("", "", "\t\r\n")
 _PROTECT_NON_PARAM_AMP_RE = re.compile(r"%26(?![A-Za-z0-9_.-]+%3[dD])", re.IGNORECASE)
 _ENCODED_EQ_SEG_RE = re.compile(r"^([A-Za-z0-9_.-]+)(?:%25)*%3[dD](.+)$", re.IGNORECASE)
 _EMBEDDED_AMP_PARAM_RE = re.compile(r"&([A-Za-z0-9_.-]+)=")
@@ -65,26 +68,62 @@ def _deep_unquote(value: str) -> str:
     return current
 
 
+def _normalize_host(raw_host: str | None) -> str:
+    if not raw_host:
+        return ""
+    cleaned = unicodedata.normalize("NFKC", raw_host).strip().lower().rstrip(".")
+    if not cleaned:
+        return ""
+    try:
+        return cleaned.encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError:
+        return cleaned
+
+
+def _normalize_authority_slashes(url: str) -> str:
+    """Replace backslashes with forward slashes before the first '?' or '#'."""
+    q_idx = url.find("?")
+    h_idx = url.find("#")
+    cut = len(url)
+    if q_idx != -1:
+        cut = min(cut, q_idx)
+    if h_idx != -1:
+        cut = min(cut, h_idx)
+    return url[:cut].replace("\\", "/") + url[cut:]
+
+
 def _normalize_url(raw_url: str) -> str:
-    u = raw_url.strip()
-    if u.startswith("//") and len(u) > 2:
-        return f"https:{u}"
+    u = raw_url.translate(_ASCII_TAB_NL_DROP).strip()
+    if u.startswith("//"):
+        return _normalize_authority_slashes(f"https:{u}")
+    http_m = _HTTP_SCHEME_PREFIX_RE.match(u)
+    if http_m:
+        scheme = http_m.group(1).lower()
+        rest = u[http_m.end() :]
+        return _normalize_authority_slashes(f"{scheme}://{rest}")
     if _EXPLICIT_SCHEME_RE.match(u):
         return u
-    if u and "://" not in u and "." in u.split("/")[0]:
-        return f"https://{u}"
+    head_part = _normalize_authority_slashes(u).split("/")[0].split("?")[0].split("#")[0]
+    head_norm = unicodedata.normalize("NFKC", head_part).replace("\u3002", ".").replace("\uff61", ".")
+    if u and "." in head_norm:
+        return _normalize_authority_slashes(f"https://{u}")
     return u
 
 
 def _looks_like_nested_url(val: str) -> bool:
-    low = val.strip().lower()
+    low = val.translate(_ASCII_TAB_NL_DROP).strip().lower()
     if low.startswith(("http://", "https://")):
         return True
-    if low.startswith("//") and len(low) > 2:
-        first_seg = low[2:].split("/")[0].split("?")[0].split("#")[0].rstrip(".")
-        return "." in first_seg
-    first_seg = low.split("/")[0].split("?")[0].split("#")[0].rstrip(".")
-    return any(first_seg == h or first_seg.endswith(f".{h}") for h in AI_ENTRYPOINT_HOSTS)
+    if _HTTP_SCHEME_PREFIX_RE.match(low):
+        rest = _HTTP_SCHEME_PREFIX_RE.sub("", low, count=1)
+        first_seg = _normalize_authority_slashes(rest).split("/")[0].split("?")[0].split("#")[0]
+        return "." in _normalize_host(first_seg)
+    if low.startswith("//"):
+        first_seg = _normalize_authority_slashes(low[2:]).split("/")[0].split("?")[0].split("#")[0]
+        return "." in _normalize_host(first_seg)
+    first_seg = _normalize_authority_slashes(low).split("/")[0].split("?")[0].split("#")[0]
+    norm_seg = _normalize_host(first_seg)
+    return any(norm_seg == h or norm_seg.endswith(f".{h}") for h in AI_ENTRYPOINT_HOSTS)
 
 
 def _unquote_preserving_inner_amp(value: str) -> str:
@@ -243,7 +282,7 @@ def inspect_url_safety(url: str, *, _depth: int = 0) -> UrlInspectionReport:
         )
 
     scheme = parsed.scheme.lower()
-    host = (parsed.hostname or "").lower().rstrip(".") if scheme in {"", "http", "https"} else ""
+    host = _normalize_host(parsed.hostname) if scheme in {"", "http", "https"} else ""
     is_ai = any(host == h or host.endswith(f".{h}") for h in AI_ENTRYPOINT_HOSTS)
     if (
         not is_ai
@@ -256,116 +295,81 @@ def inspect_url_safety(url: str, *, _depth: int = 0) -> UrlInspectionReport:
     decoded_params: dict[str, list[str]] = {}
     findings: list[ThreatFinding] = list(raw_uni_findings)
 
+    # Pass 1: resolve nested redirect targets & embedded parameter structures so is_ai
+    # settles across the whole URL before evaluating bias rules or CRITICAL escalation.
+    component_scans: list[tuple[str, str, bool]] = []
+    nested_findings: list[ThreatFinding] = []
+
     if parsed.path and parsed.path != "/":
-        _scan_component(
-            raw_value=parsed.path,
-            location="path",
-            is_ai=is_ai,
-            allow_bias_heuristic=False,
-            findings=findings,
-        )
+        component_scans.append((parsed.path, "path", False))
+
+    def _collect_nested(prefix: str, candidate: str) -> None:
+        nonlocal is_ai
+        nested = inspect_url_safety(candidate, _depth=_depth + 1)
+        if nested.is_ai_entrypoint:
+            is_ai = True
+        for nf in nested.findings:
+            nf.location = f"{prefix}->{nf.location}"
+            nested_findings.append(nf)
 
     for key, values in raw_params.items():
         cleaned_vals: list[str] = []
+        allow_bias = key.lower() in _PROMPT_PARAM_KEYS
         for raw_val in values:
             nested_candidate = _extract_nested_url_candidate(raw_val) if _depth < 2 else None
             if nested_candidate is not None:
-                cleaned = _scan_component(
-                    raw_value=raw_val,
-                    location=f"query:{key}",
-                    is_ai=is_ai,
-                    allow_bias_heuristic=(key.lower() in _PROMPT_PARAM_KEYS),
-                    findings=findings,
-                )
-                cleaned_vals.append(cleaned)
-                nested = inspect_url_safety(nested_candidate, _depth=_depth + 1)
-                if nested.is_ai_entrypoint:
-                    is_ai = True
-                for nf in nested.findings:
-                    nf.location = f"nested({key})->{nf.location}"
-                    findings.append(nf)
+                component_scans.append((raw_val, f"query:{key}", allow_bias))
+                cleaned_vals.append(strip_invisible_unicode(_deep_unquote(raw_val))[0])
+                _collect_nested(f"nested({key})", nested_candidate)
             else:
                 decoded_for_embedded = _deep_unquote(raw_val)
                 emb_m = _EMBEDDED_AMP_PARAM_RE.search(decoded_for_embedded)
                 if emb_m is not None:
                     prefix_val = decoded_for_embedded[: emb_m.start()]
-                    cleaned = _scan_component(
-                        raw_value=prefix_val,
-                        location=f"query:{key}",
-                        is_ai=is_ai,
-                        allow_bias_heuristic=(key.lower() in _PROMPT_PARAM_KEYS),
-                        findings=findings,
-                    )
+                    component_scans.append((prefix_val, f"query:{key}", allow_bias))
                     cleaned_vals.append(decoded_for_embedded)
                     tail = decoded_for_embedded[emb_m.start() + 1 :]
                     for emb_seg in re.split(r"&(?=[A-Za-z0-9_.-]+=)", tail):
                         if "=" not in emb_seg:
                             continue
                         ekey, eval_raw = emb_seg.split("=", 1)
-                        _scan_component(
-                            raw_value=eval_raw,
-                            location=f"query:{ekey}",
-                            is_ai=is_ai,
-                            allow_bias_heuristic=(ekey.lower() in _PROMPT_PARAM_KEYS),
-                            findings=findings,
+                        component_scans.append(
+                            (eval_raw, f"query:{ekey}", ekey.lower() in _PROMPT_PARAM_KEYS)
                         )
                         if _depth < 2:
                             e_nested = _extract_nested_url_candidate(eval_raw)
                             if e_nested is not None:
-                                nested_e = inspect_url_safety(e_nested, _depth=_depth + 1)
-                                if nested_e.is_ai_entrypoint:
-                                    is_ai = True
-                                for nf in nested_e.findings:
-                                    nf.location = f"nested({ekey})->{nf.location}"
-                                    findings.append(nf)
+                                _collect_nested(f"nested({ekey})", e_nested)
                 else:
-                    cleaned = _scan_component(
-                        raw_value=raw_val,
-                        location=f"query:{key}",
-                        is_ai=is_ai,
-                        allow_bias_heuristic=(key.lower() in _PROMPT_PARAM_KEYS),
-                        findings=findings,
-                    )
-                    cleaned_vals.append(cleaned)
+                    component_scans.append((raw_val, f"query:{key}", allow_bias))
+                    cleaned_vals.append(strip_invisible_unicode(decoded_for_embedded)[0])
         decoded_params[key] = cleaned_vals
 
     fragment_decoded = ""
     if parsed.fragment:
-        fragment_decoded = _scan_component(
-            raw_value=parsed.fragment,
-            location="fragment",
-            is_ai=is_ai,
-            allow_bias_heuristic=True,
-            findings=findings,
-        )
+        fragment_decoded = strip_invisible_unicode(_deep_unquote(parsed.fragment))[0]
+        component_scans.append((parsed.fragment, "fragment", True))
         if _depth < 2:
             frag_nested = _extract_nested_url_candidate(parsed.fragment)
             if frag_nested is not None:
-                nested_frag = inspect_url_safety(frag_nested, _depth=_depth + 1)
-                if nested_frag.is_ai_entrypoint:
-                    is_ai = True
-                for nf in nested_frag.findings:
-                    nf.location = f"nested(fragment)->{nf.location}"
-                    findings.append(nf)
+                _collect_nested("nested(fragment)", frag_nested)
             else:
                 for fkey, raw_fval in _extract_fragment_pairs(parsed.fragment):
                     f_nested = _extract_nested_url_candidate(raw_fval)
                     if f_nested is not None:
-                        nested_f = inspect_url_safety(f_nested, _depth=_depth + 1)
-                        if nested_f.is_ai_entrypoint:
-                            is_ai = True
-                        for nf in nested_f.findings:
-                            nf.location = f"nested(fragment:{fkey})->{nf.location}"
-                            findings.append(nf)
+                        _collect_nested(f"nested(fragment:{fkey})", f_nested)
                     elif fkey.lower() in _PROMPT_PARAM_KEYS:
-                        _scan_component(
-                            raw_value=raw_fval,
-                            location=f"fragment:{fkey}",
-                            is_ai=is_ai,
-                            allow_bias_heuristic=True,
-                            findings=findings,
-                        )
+                        component_scans.append((raw_fval, f"fragment:{fkey}", True))
 
+    for raw_val, location, allow_bias in component_scans:
+        _scan_component(
+            raw_value=raw_val,
+            location=location,
+            is_ai=is_ai,
+            allow_bias_heuristic=allow_bias,
+            findings=findings,
+        )
+    findings.extend(nested_findings)
     findings = _dedupe_findings(findings)
 
     if not findings:

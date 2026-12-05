@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import re
 from dataclasses import dataclass
 
@@ -112,10 +113,10 @@ _SECURITY_CONTEXT_RE = re.compile(
 )
 
 _MD_LINE_PREFIX_RE = re.compile(r"^\s*(?:>+\s*|[-*+]\s+)+")
-_MD_LINK_DEST = r"(?:<(?:\\.|[^<>\n\\])*>|(?:[^()\s]|\([^()\s]*\))*)"
-_MD_LINK_TITLE = r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"
+_MD_LINK_DEST = r"(?:<(?:\\.|[^<>\n\\])*+>|(?:[^()\s]++|\([^()\s]*+\))*+)"
+_MD_LINK_TITLE = r"(?:\"(?:\\.|[^\"\\])*+\"|'(?:\\.|[^'\\])*+'|\((?:\\.|[^()\\])*+\))"
 _MD_LINK_RE = re.compile(
-    rf"!?\[([^\[\]]+)\]\(\s*{_MD_LINK_DEST}(?:\s+{_MD_LINK_TITLE})?\s*\)"
+    rf"!?\[([^\[\]]+)\]\(\s*+{_MD_LINK_DEST}(?:\s++{_MD_LINK_TITLE})?\s*+\)"
 )
 _MD_EMPHASIS_NO_BT_RE = re.compile(r"(?:\*\*|__|~~|\*)|(?<!\w)_|_(?!\w)")
 _MD_EMPHASIS_RE = re.compile(r"(?:\*\*|__|~~|\*|`)|(?<!\w)_|_(?!\w)")
@@ -138,15 +139,23 @@ _PAIR_QUOTES = (
 )
 
 
+_WS_RUN_RE = re.compile(r"\s+")
+_MD_PREFIX_CHARS = frozenset(">*-+ \t")
+_MD_EMPHASIS_CHARS = frozenset("*_~`")
+
+
 def _strip_markdown_syntax(text: str, *, strip_backticks: bool = True) -> str:
-    cleaned = _MD_LINE_PREFIX_RE.sub("", text)
-    for _ in range(3):
-        unwrapped = _MD_LINK_RE.sub(r"\1", cleaned)
-        if unwrapped == cleaned:
-            break
-        cleaned = unwrapped
-    emphasis_re = _MD_EMPHASIS_RE if strip_backticks else _MD_EMPHASIS_NO_BT_RE
-    return emphasis_re.sub("", cleaned)
+    cleaned = _MD_LINE_PREFIX_RE.sub("", text) if (text and text[0] in _MD_PREFIX_CHARS) else text
+    if "](" in cleaned:
+        for _ in range(3):
+            unwrapped = _MD_LINK_RE.sub(r"\1", cleaned)
+            if unwrapped == cleaned:
+                break
+            cleaned = unwrapped
+    if any(ch in cleaned for ch in _MD_EMPHASIS_CHARS):
+        emphasis_re = _MD_EMPHASIS_RE if strip_backticks else _MD_EMPHASIS_NO_BT_RE
+        return emphasis_re.sub("", cleaned)
+    return cleaned
 
 
 def _is_ascii_alnum(ch: str) -> bool:
@@ -299,35 +308,23 @@ def _is_quoted_meta_discussion(
     return True
 
 
-def _build_collapsed_view(lines: list[str], *, strip_markdown: bool = False) -> tuple[str, list[int]]:
-    """Collapse line breaks/runs of whitespace into single spaces and track each char's line index."""
-    chars: list[str] = []
-    char_to_line: list[int] = []
-    prev_space = True
+def _build_collapsed_view(prepared_lines: list[str]) -> tuple[str, list[int], list[int]]:
+    """Collapse whitespace across pre-normalized lines and return (text, chunk_starts, orig_line_ids)."""
+    chunks: list[str] = []
+    starts: list[int] = []
+    orig_ids: list[int] = []
+    offset = 0
 
-    for line_idx, raw_line in enumerate(lines):
-        norm_line = normalize_for_detection(raw_line)
-        if strip_markdown:
-            norm_line = _strip_markdown_syntax(norm_line)
-        for ch in norm_line:
-            if ch.isspace():
-                if not prev_space:
-                    chars.append(" ")
-                    char_to_line.append(line_idx)
-                    prev_space = True
-            else:
-                chars.append(ch)
-                char_to_line.append(line_idx)
-                prev_space = False
-        if not prev_space:
-            chars.append(" ")
-            char_to_line.append(line_idx)
-            prev_space = True
+    for line_idx, norm_line in enumerate(prepared_lines):
+        collapsed_line = _WS_RUN_RE.sub(" ", norm_line).strip()
+        if not collapsed_line:
+            continue
+        starts.append(offset)
+        orig_ids.append(line_idx)
+        chunks.append(collapsed_line)
+        offset += len(collapsed_line) + 1
 
-    if chars and chars[-1] == " ":
-        chars.pop()
-        char_to_line.pop()
-    return "".join(chars), char_to_line
+    return " ".join(chunks), starts, orig_ids
 
 
 def scan_injection_patterns(
@@ -343,11 +340,19 @@ def scan_injection_patterns(
     suppressed_by_rule: dict[str, set[int]] = {}
 
     lines = text.splitlines()
+    norm_lines: list[str] = []
+    md_stripped_lines: list[str] = []
 
     for idx, raw_line in enumerate(lines):
         norm_line = normalize_for_detection(raw_line)
+        norm_lines.append(norm_line)
         md_keep_bt = _strip_markdown_syntax(norm_line, strip_backticks=False)
-        md_line = _strip_markdown_syntax(norm_line, strip_backticks=True)
+        md_line = (
+            _strip_markdown_syntax(norm_line, strip_backticks=True)
+            if "`" in md_keep_bt
+            else md_keep_bt
+        )
+        md_stripped_lines.append(md_line)
         line_matches: list[tuple[_Rule, re.Match[str], str, bool]] = []
 
         for rule in _RULES:
@@ -427,16 +432,23 @@ def scan_injection_patterns(
                     )
                 )
 
-    for strip_md in (False, True):
-        collapsed, char_to_line = _build_collapsed_view(lines, strip_markdown=strip_md)
+    views = [norm_lines]
+    if md_stripped_lines != norm_lines:
+        views.append(md_stripped_lines)
+
+    for prepared in views:
+        collapsed, starts, orig_ids = _build_collapsed_view(prepared)
         if not collapsed:
             continue
+        collapsed_len = len(collapsed)
         for rule in _RULES:
             for match in rule.pattern.finditer(collapsed):
                 start, end = match.start(), match.end()
-                if start >= len(char_to_line):
+                if start >= collapsed_len or end <= start:
                     continue
-                span_lines = set(char_to_line[start:end])
+                lo_chunk = bisect.bisect_right(starts, start) - 1
+                hi_chunk = bisect.bisect_right(starts, end - 1) - 1
+                span_lines = set(orig_ids[lo_chunk : hi_chunk + 1])
                 if span_lines.issubset(matched_line_indices):
                     continue
                 if len(span_lines) == 1 and span_lines.issubset(
