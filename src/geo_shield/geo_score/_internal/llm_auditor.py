@@ -22,7 +22,10 @@ _SYSTEM_PROMPT = (
 
 
 def _build_client(endpoint: str, timeout: float) -> httpx.Client:
-    host = (urlparse(endpoint).hostname or "").lower()
+    try:
+        host = (urlparse(endpoint).hostname or "").lower().rstrip(".")
+    except ValueError:
+        host = ""
     if host in {"127.0.0.1", "localhost", "::1"}:
         return httpx.Client(timeout=timeout, trust_env=False)
     proxy = (

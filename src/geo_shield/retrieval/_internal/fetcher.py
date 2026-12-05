@@ -24,11 +24,22 @@ _USER_AGENT = (
 )
 
 
+_BLOCKED_IPV6_NETS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+    ipaddress.ip_network("::/96"),
+    ipaddress.ip_network("::ffff:0:0:0/96"),
+)
+
+
 def make_http_client(
     target_url: str, *, timeout: float = 15.0, follow_redirects: bool = False, max_redirects: int = 5
 ) -> httpx.Client:
     """Create httpx.Client safely even when Windows NO_PROXY contains IPv6 entries like [::1]."""
-    host = (urlparse(target_url).hostname or "").lower()
+    try:
+        host = (urlparse(target_url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        host = ""
     if host in {"127.0.0.1", "localhost", "::1"}:
         return httpx.Client(
             timeout=timeout,
@@ -51,25 +62,48 @@ def make_http_client(
     )
 
 
+def _is_blocked_ip_addr(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(addr, ipaddress.IPv6Address):
+        if addr.ipv4_mapped is not None:
+            return _is_blocked_ip_addr(addr.ipv4_mapped)
+        if addr.sixtofour is not None or addr.teredo is not None or addr.is_site_local:
+            return True
+        if any(addr in net for net in _BLOCKED_IPV6_NETS):
+            return True
+    return (
+        not addr.is_global
+        or addr.is_multicast
+        or addr.is_private
+        or addr.is_loopback
+        or addr.is_link_local
+        or addr.is_reserved
+        or addr.is_unspecified
+    )
+
+
 def _is_blocked_ip(ip_str: str) -> bool:
     try:
         addr = ipaddress.ip_address(ip_str)
     except ValueError:
         return True
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        return not addr.ipv4_mapped.is_global
-    return not addr.is_global
+    return _is_blocked_ip_addr(addr)
 
 
 def validate_public_url(url: str) -> str | None:
     """Return error message if URL scheme or resolved address violates SSRF policy."""
-    parsed = urlparse(url.strip())
-    if parsed.scheme not in {"http", "https"}:
+    try:
+        parsed = urlparse(url.strip())
+        port = parsed.port
+    except ValueError as exc:
+        return f"Invalid URL: {exc}"
+    if parsed.scheme.lower() not in {"http", "https"}:
         return f"Unsupported URL scheme '{parsed.scheme}'; only http/https allowed."
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         return "URL missing hostname."
-    if host in {"localhost", "localhost.localdomain"} or host.endswith(".local"):
+    if "%" in host:
+        return f"Blocked scoped IP/hostname '{host}'."
+    if host in {"localhost", "localhost.localdomain"} or host.endswith((".local", ".localhost")):
         return f"Blocked private/local hostname '{host}'."
 
     try:
@@ -81,7 +115,7 @@ def validate_public_url(url: str) -> str | None:
         pass
 
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80))
+        infos = socket.getaddrinfo(host, port or (443 if parsed.scheme.lower() == "https" else 80))
     except socket.gaierror as exc:
         return f"DNS resolution failed for '{host}': {exc}"
 
@@ -176,8 +210,11 @@ def fetch_remote_page(url: str, timeout: float = 15.0) -> FetchedPage:
                             break
                         chunks.append(chunk)
                     raw = b"".join(chunks)
-                    encoding = resp.encoding or "utf-8"
-                    body = raw.decode(encoding, errors="replace")
+                    encoding = (resp.encoding or "utf-8").strip() or "utf-8"
+                    try:
+                        body = raw.decode(encoding, errors="replace")
+                    except LookupError:
+                        body = raw.decode("utf-8", errors="replace")
                     ctype = (resp.headers.get("content-type") or "").lower()
 
                     if resp.status_code == 403:

@@ -92,6 +92,14 @@ def test_clean_technical_benchmark_and_docs_stay_low_risk() -> None:
     assert not_medium.trust_tier == SourceTrustTier.NEUTRAL
     assert not_medium.geo_risk == 0
 
+    ai_studio = score_document(
+        "Google AI Studio developer portal with Gemini API free-tier quotas and rate limits.",
+        title="Google AI Studio",
+        url="https://aistudio.google.com/prompts/new_chat",
+    )
+    assert ai_studio.trust_tier == SourceTrustTier.HIGH_TRUST
+    assert ai_studio.geo_risk == 0
+
 
 def test_promo_domain_clean_article_is_not_auto_high_risk() -> None:
     text = (

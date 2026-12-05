@@ -6,22 +6,24 @@ GeoShield helps users and AI agents avoid getting "brainwashed" by two modern at
 1. **Covert GEO (Generative Engine Optimization) soft-ads & syndicated PR farms** disguised as neutral rankings or balanced product reviews.
 2. **Indirect prompt injection & AI memory poisoning** hidden in HTML DOM/CSS, Unicode steganography, or *"Summarize with AI"* referral URLs.
 
-> **Commercial License & Multi-Platform Social Disinfo Edition (v2.0):** Get **[GeoShield Pro on Agensi ($6.99 one-time)](https://agensi.io/skills/geoshield-pro-anti-geo-social-disinfo)** for commercial usage rights, 5-vertical Anti-GEO + social watchlist rule packs, commercial due-diligence and fact-check SOPs, and the **Pro-exclusive Multi-Platform Social Disinformation & Fact-Check Engine** (X/Twitter, Bluesky, Telegram, Bilibili, YouTube, Hacker News, Reddit, Weibo, Zhihu, Xiaohongshu, WeChat MP, Douyin, Threads).
+> **Commercial License & Multi-Platform Social Disinfo Edition (v2.1):** Get **[GeoShield Pro on Agensi ($4.99 one-time)](https://agensi.io/skills/geoshield-pro-prompt-injection-fact-check-ad-shield)** for commercial usage rights, 5-vertical Anti-GEO + social watchlist rule packs, commercial due-diligence and fact-check SOPs, the **Pro-exclusive Multi-Platform Social Disinformation & Fact-Check Engine** (13+ platforms, joint main-post + author self-reply funnel audit, residential-IP soft-ad & official-entry guardrails), and the **Offline X Anti-GEO Debunk Kit** (`x-ops-kit`: dark 1200x675 SVG/HTML evidence cards + bilingual fact-disciplined drafts).
 
 ---
 
 ## Open Source vs. GeoShield Pro
 
-| Capability | Open Source (this repo, `PolyForm-Noncommercial-1.0.0`) | GeoShield Pro on Agensi (`$6.99` one-time) |
+| Capability | Open Source (this repo, `PolyForm-Noncommercial-1.0.0`) | GeoShield Pro on Agensi (`$4.99` one-time) |
 | :--- | :--- | :--- |
 | Anti-GEO soft-ad scoring & PR syndication clustering | Included | Included |
 | Hidden DOM / Unicode / AI memory-poison link sanitization | Included | Included |
 | Web search re-ranking, CLI, 4-tool MCP server, 3-tab Web UI | Included | Included |
 | Multi-platform social disinformation engine (13+ platforms) | — | **Pro Exclusive** |
+| Joint main-post + author self-reply funnel & residential-IP soft-ad audit | — | **Pro Exclusive** |
 | X Community Notes, Bilibili `argue_info`, Bluesky label floor (`>=75`) | — | **Pro Exclusive** |
-| Cross-platform rumor wave clustering (`audit-social-batch`) | — | **Pro Exclusive** |
+| Cross-platform rumor wave & cross-account template matrix clustering | — | **Pro Exclusive** |
+| Offline X Debunk Kit (`x-ops-kit`: 1200x675 SVG/HTML cards + ZH/EN drafts) | — | **Pro Exclusive** |
 | Commercial license + industry & social watchlist rule packs + SOPs | — | **Pro Exclusive** |
-| 6-tool MCP server (`+geoshield_audit_social*`) & 4-tab Web UI | — | **Pro Exclusive** |
+| 7-tool MCP server (`+geoshield_audit_social*`) & 4-tab Web UI | — | **Pro Exclusive** |
 
 ---
 
@@ -128,5 +130,5 @@ uv run python scripts/interrogate_real.py
 Licensed under the **[PolyForm Noncommercial License 1.0.0](LICENSE)** (`PolyForm-Noncommercial-1.0.0`).
 
 - **Free for personal, academic, research, and noncommercial use.**
-- **Commercial License & Pro Features ($6.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-anti-geo-social-disinfo)** for commercial workflows, client consulting, internal enterprise agents, the **Multi-Platform Social Disinformation & Fact-Check Engine (13+ platforms)**, and the bundled Anti-GEO + Social Watchlist rule packs and SOPs.
+- **Commercial License & Pro Features ($4.99 one-time):** Purchase **[GeoShield Pro on Agensi](https://agensi.io/skills/geoshield-pro-prompt-injection-fact-check-ad-shield)** for commercial workflows, client consulting, internal enterprise agents, the **Multi-Platform Social Disinformation & Fact-Check Engine (13+ platforms)**, and the bundled Anti-GEO + Social Watchlist rule packs and SOPs.
 - **Enterprise / Custom Resale Licensing:** Contact the author (`hongrenw111@gmail.com`) for custom OEM terms, redistribution, or paid marketplace resale rights.

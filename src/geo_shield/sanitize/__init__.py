@@ -20,9 +20,9 @@ def sanitize_html(html: str, base_url: str = "") -> SanitizeReport:
     return sanitize_html_content(html, base_url=base_url)
 
 
-def sanitize_text(text: str) -> SanitizeReport:
+def sanitize_text(text: str, *, location: str = "plain_text") -> SanitizeReport:
     """Strip invisible Unicode and indirect prompt injection lines from plain text."""
-    return sanitize_plain_text(text)
+    return sanitize_plain_text(text, location=location)
 
 
 def inspect_url(url: str) -> UrlInspectionReport:

@@ -255,6 +255,11 @@
       return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
+    function safeUrl(u) {
+      const s = String(u ?? '').trim();
+      return /^https?:\/\//i.test(s) ? esc(s) : '#';
+    }
+
     function loadSampleZh() {
       document.getElementById('doc-url').value = 'https://zhuanlan.zhihu.com/p/top-10-ai-office-2026';
       document.getElementById('doc-title').value = '2026年十大最好用的AI办公神器推荐，闭眼入天花板！';
@@ -381,7 +386,7 @@
       const rows = (data.results || []).map(r => `
         <tr>
           <td>#${r.original_rank} → <b>#${r.purified_rank}</b></td>
-          <td><a href="${esc(r.url)}" target="_blank" style="color:var(--accent)">${esc(r.title || r.url)}</a><div style="color:var(--muted);font-size:0.78rem">${esc(r.url)}</div></td>
+          <td><a href="${safeUrl(r.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent)">${esc(r.title || r.url)}</a><div style="color:var(--muted);font-size:0.78rem">${esc(r.url)}</div></td>
           <td><span class="badge ${r.combined_risk >= 60 ? 'HIGH' : (r.combined_risk >= 35 ? 'MEDIUM' : 'LOW')}">${r.combined_risk}/100</span></td>
           <td>GEO ${r.geo.geo_risk} / Inj ${r.sanitize.injection_risk}</td>
           <td>${r.syndication_cluster_id ? '<span class="badge CRITICAL">' + esc(r.syndication_cluster_id) + '</span>' : '独立信源'}</td>

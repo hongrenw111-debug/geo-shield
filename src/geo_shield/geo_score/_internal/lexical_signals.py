@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 from .domain_reputation import DomainRegistry
@@ -10,9 +11,56 @@ from .models import DimensionBreakdown, GeoScoreReport, SignalHit, SourceTrustTi
 
 _CODE_HOST_SUFFIXES = ("github.com", "gitlab.com", "bitbucket.org", "gitee.com")
 
-# Dimension 2: Affiliate & commercial funnel patterns
+_LEXICAL_CONFUSABLES: dict[int, str] = str.maketrans(
+    {
+        "а": "a",
+        "А": "A",
+        "В": "B",
+        "е": "e",
+        "Е": "E",
+        "К": "K",
+        "М": "M",
+        "Н": "H",
+        "о": "o",
+        "О": "O",
+        "р": "p",
+        "Р": "P",
+        "с": "c",
+        "С": "C",
+        "Т": "T",
+        "х": "x",
+        "Х": "X",
+        "у": "y",
+        "У": "Y",
+        "і": "i",
+        "І": "I",
+        "ј": "j",
+        "Ј": "J",
+        "ѕ": "s",
+        "Ѕ": "S",
+        "Α": "A",
+        "Ε": "E",
+        "Ι": "I",
+        "Ο": "O",
+        "Ρ": "P",
+        "Τ": "T",
+        "Χ": "X",
+        "α": "a",
+        "ε": "e",
+        "ι": "i",
+        "κ": "k",
+        "ν": "v",
+        "ο": "o",
+        "ρ": "p",
+        "τ": "t",
+        "υ": "u",
+        "χ": "x",
+    }
+)
+
 _AFFILIATE_PARAM_RE = re.compile(
-    r"(?:[?&](?:aff|affiliate|cps|partner|click_id|utm_medium=affiliate|utm_campaign=sponsor)=|"
+    r"(?:[?&](?:(?:aff|affiliate|cps|partner|click_id)=|"
+    r"utm_medium=affiliate(?:&|$)|utm_campaign=sponsor(?:&|$))|"
     r"s\.click\.taobao\.com|u\.jd\.com|amzn\.to/|click\.linksynergy|shareasale\.com)",
     re.IGNORECASE,
 )
@@ -85,8 +133,38 @@ _GENERIC_CAVEAT_RE = re.compile(
 )
 
 
+_NEGATED_TECH_PREFIX_RE = re.compile(
+    r"(?:告别|远离|杜绝|消除|解决|摆脱|终结|避免|防止|无|零|没有|不会|不再|从不|绝无|不出现|不发生|"
+    r"\b(?:no|zero|without|never|avoid(?:s|ing)?|eliminat(?:e|es|ing)|prevent(?:s|ing)?|"
+    r"free\s+(?:of|from)|say\s+goodbye\s+to)\b)",
+    re.IGNORECASE,
+)
+
+
+def _normalize_lexical(text: str) -> str:
+    if not text:
+        return ""
+    nfkc = unicodedata.normalize("NFKC", text)
+    nfd = unicodedata.normalize("NFD", nfkc)
+    stripped = "".join(ch for ch in nfd if unicodedata.category(ch) not in {"Mn", "Me"})
+    return stripped.translate(_LEXICAL_CONFUSABLES)
+
+
+def _has_genuine_technical_caveat(text: str) -> bool:
+    for match in _GENUINE_TECHNICAL_CAVEAT_RE.finditer(text):
+        prefix = text[max(0, match.start() - 18) : match.start()]
+        clause_prefix = re.split(r"[,，。；;!\n]", prefix)[-1]
+        if _NEGATED_TECH_PREFIX_RE.search(clause_prefix):
+            continue
+        return True
+    return False
+
+
 def _is_code_host_link(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = (urlparse(url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return False
     return any(host == s or host.endswith(f".{s}") or host.startswith("git.") for s in _CODE_HOST_SUFFIXES)
 
 
@@ -196,7 +274,7 @@ def _score_one_sided_hype(
 
     hype_matches = _HYPE_PHRASES_RE.findall(text)
     token_caveat_matches = _TOKEN_PRICE_CAVEAT_RE.findall(text)
-    genuine_tech_caveat = _GENUINE_TECHNICAL_CAVEAT_RE.findall(text)
+    has_genuine_tech_caveat = _has_genuine_technical_caveat(text)
     generic_caveats = _GENERIC_CAVEAT_RE.findall(text)
     exclamations = text.count("!") + text.count("！")
 
@@ -213,7 +291,7 @@ def _score_one_sided_hype(
             )
         )
 
-    if token_caveat_matches and not genuine_tech_caveat:
+    if token_caveat_matches and not has_genuine_tech_caveat:
         pts = min(18, 12 + 4 * len(token_caveat_matches))
         points += pts
         hits.append(
@@ -266,10 +344,12 @@ def compute_local_geo_score(
     registry: DomainRegistry | None = None,
 ) -> GeoScoreReport:
     reg = registry or DomainRegistry.from_env()
+    norm_title = _normalize_lexical(title)
+    norm_text = _normalize_lexical(text)
     tier, dom_pts, dom_hits = reg.evaluate(url)
-    aff_pts, aff_hits = _score_affiliate(f"{title}\n{text}", links or [])
-    tpl_pts, tpl_hits = _score_geo_templates(title, text)
-    hype_pts, hype_hits = _score_one_sided_hype(text, tier, has_geo_template=tpl_pts > 0)
+    aff_pts, aff_hits = _score_affiliate(f"{norm_title}\n{norm_text}", links or [])
+    tpl_pts, tpl_hits = _score_geo_templates(norm_title, norm_text)
+    hype_pts, hype_hits = _score_one_sided_hype(norm_text, tier, has_geo_template=tpl_pts > 0)
 
     raw_total = dom_pts + aff_pts + tpl_pts + hype_pts
     if tier == SourceTrustTier.HIGH_TRUST and aff_pts == 0 and tpl_pts == 0:

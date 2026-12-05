@@ -19,7 +19,10 @@ _UA = (
 def _unwrap_ddg_url(href: str) -> str:
     if href.startswith("//"):
         href = f"https:{href}"
-    parsed = urlparse(href)
+    try:
+        parsed = urlparse(href)
+    except ValueError:
+        return href
     if "duckduckgo.com" in (parsed.hostname or "") and parsed.path.startswith("/l/"):
         qs = parse_qs(parsed.query)
         if "uddg" in qs and qs["uddg"]:

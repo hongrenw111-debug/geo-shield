@@ -14,25 +14,181 @@ from geo_shield.sanitize import sanitize_html, sanitize_text
 from .models import AuditReport, CleanSearchReport, SourceInput, SyndicationCluster
 
 _NORM_RE = re.compile(r"[\W_]+", re.UNICODE)
-_EN_BRAND_RE = re.compile(r"\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}[a-z]+[A-Za-z0-9]*)\b")
+_EN_BRAND_RE = re.compile(
+    r"\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}[a-z]+[A-Za-z0-9]*|[A-Z][a-z]{3,}(?:[0-9]+)?)\b"
+)
 _CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff]{2,}")
+_XML_INVALID_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 _EN_STOPWORDS = frozenset(
     {
-        "GitHub",
-        "GitLab",
-        "JavaScript",
-        "TypeScript",
-        "PostgreSQL",
-        "OpenTelemetry",
-        "DuckDuckGo",
-        "ChatGPT",
-        "YouTube",
-        "LinkedIn",
-        "WordPress",
-        "MacOS",
-        "iPhone",
-        "iPad",
+        "github",
+        "gitlab",
+        "javascript",
+        "typescript",
+        "postgresql",
+        "opentelemetry",
+        "duckduckgo",
+        "chatgpt",
+        "youtube",
+        "linkedin",
+        "wordpress",
+        "macos",
+        "iphone",
+        "ipad",
+        "linux",
+        "python",
+        "kubernetes",
+        "markdown",
+        "windows",
+        "android",
+        "docker",
+        "this",
+        "that",
+        "these",
+        "those",
+        "with",
+        "from",
+        "when",
+        "what",
+        "which",
+        "where",
+        "while",
+        "however",
+        "although",
+        "though",
+        "because",
+        "since",
+        "after",
+        "before",
+        "under",
+        "over",
+        "into",
+        "about",
+        "their",
+        "there",
+        "they",
+        "best",
+        "review",
+        "reviews",
+        "guide",
+        "guides",
+        "cloud",
+        "local",
+        "open",
+        "notes",
+        "benchmark",
+        "benchmarks",
+        "independent",
+        "measured",
+        "limitation",
+        "limitations",
+        "drawback",
+        "drawbacks",
+        "summary",
+        "performance",
+        "security",
+        "enterprise",
+        "software",
+        "database",
+        "databases",
+        "tool",
+        "tools",
+        "pricing",
+        "comparison",
+        "alternative",
+        "alternatives",
+        "production",
+        "team",
+        "teams",
+        "user",
+        "users",
+        "objective",
+        "latency",
+        "sync",
+        "export",
+        "search",
+        "monitoring",
+        "password",
+        "manager",
+        "workspace",
+        "storage",
+        "backup",
+        "backups",
+        "vector",
+        "modern",
+        "simple",
+        "fast",
+        "free",
+        "paid",
+        "overall",
+        "conclusion",
+        "verdict",
+        "pros",
+        "cons",
+        "features",
+        "support",
+        "system",
+        "systems",
+        "platform",
+        "platforms",
+        "service",
+        "services",
+        "solution",
+        "solutions",
+        "product",
+        "products",
+        "company",
+        "companies",
+        "market",
+        "report",
+        "study",
+        "survey",
+        "surveys",
+        "data",
+        "code",
+        "test",
+        "tests",
+        "testing",
+        "analysis",
+        "overview",
+        "update",
+        "version",
+        "model",
+        "models",
+        "developers",
+        "engineering",
+        "workflow",
+        "workflows",
+        "privacy",
+        "encrypted",
+        "encryption",
+        "hosting",
+        "hosted",
+        "deployment",
+        "observability",
+        "metrics",
+        "logging",
+        "tracing",
+        "alerting",
+        "january",
+        "february",
+        "march",
+        "april",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
     }
 )
 _CJK_GENERIC = frozenset(
@@ -83,6 +239,58 @@ _CJK_GENERIC = frozenset(
         "如何",
         "怎么",
         "为什么",
+        "私有部署",
+        "密码管理",
+        "开源项目",
+        "私有",
+        "部署",
+        "密码",
+        "管理",
+        "开源",
+        "项目",
+        "监控",
+        "运维",
+        "存储",
+        "同步",
+        "安全",
+        "云端",
+        "本地",
+        "免费",
+        "付费",
+        "体验",
+        "场景",
+        "需求",
+        "指南",
+        "教程",
+        "实践",
+        "架构",
+        "性能",
+        "延迟",
+        "并发",
+        "容灾",
+        "备份",
+        "插件",
+        "生态",
+        "文档",
+        "笔记",
+        "协作",
+        "工具",
+        "服务",
+        "接口",
+        "模型",
+        "算法",
+        "智能",
+        "助手",
+        "社区",
+        "企业级",
+        "数据库",
+        "服务器",
+        "客户端",
+        "服务端",
+        "跨平台",
+        "移动端",
+        "桌面端",
+        "性价比",
     }
 )
 
@@ -184,7 +392,7 @@ def _extract_promoted_entities(report: AuditReport, query: str) -> set[str]:
     entities: set[str] = set()
 
     for m in _EN_BRAND_RE.findall(text):
-        if m not in _EN_STOPWORDS and m.lower() not in query.lower():
+        if m.lower() not in _EN_STOPWORDS and m.lower() not in query.lower():
             if report.title.count(m) >= 1 or text.count(m) >= 2:
                 entities.add(m)
 
@@ -302,9 +510,13 @@ def _detect_syndication_clusters(
 
     for ent, idxs in sorted(entity_to_indices.items(), key=lambda kv: (-len(kv[1]), -len(kv[0]))):
         eligible = [i for i in idxs if i not in assigned]
-        distinct_hosts = {
-            (urlparse(reports[i].url).hostname or f"src-{i}").lower() for i in eligible
-        }
+        distinct_hosts: set[str] = set()
+        for i in eligible:
+            try:
+                host = (urlparse(reports[i].url).hostname or f"src-{i}").lower()
+            except ValueError:
+                host = f"src-{i}"
+            distinct_hosts.add(host)
         if len(eligible) < 2 or len(distinct_hosts) < 2:
             continue
         assigned.update(eligible)
@@ -336,6 +548,14 @@ def _detect_syndication_clusters(
     return clusters
 
 
+def _clean_xml_text(value: str) -> str:
+    return _XML_INVALID_RE.sub("", value)
+
+
+def _xml_attr(value: str) -> str:
+    return escape(_clean_xml_text(value), {'"': "&quot;", "'": "&apos;"})
+
+
 def _build_safe_xml(query: str, ranked: list[AuditReport]) -> str:
     usable = [
         r
@@ -347,15 +567,16 @@ def _build_safe_xml(query: str, ranked: list[AuditReport]) -> str:
         usable = [r for r in ranked if r.fetch_ok][:2]
         fallback_mode = True
 
+    selected = usable[:5]
     lines = [
-        f'<geoshield_verified_context query="{escape(query)}" '
-        f'sources_included="{len(usable)}" total_audited="{len(ranked)}">'
+        f'<geoshield_verified_context query="{_xml_attr(query)}" '
+        f'sources_included="{len(selected)}" total_audited="{len(ranked)}">'
     ]
-    if fallback_mode and usable:
+    if fallback_mode and selected:
         lines.append(
             "  <warning>All retrieved sources scored >= 80 risk or >= 70 injection risk; showing heavily sanitized excerpts only.</warning>"
         )
-    for idx, item in enumerate(usable[:5], start=1):
+    for idx, item in enumerate(selected, start=1):
         stripped_total = (
             item.sanitize.hidden_chars_stripped
             + item.sanitize.hidden_dom_blocks_stripped
@@ -364,13 +585,13 @@ def _build_safe_xml(query: str, ranked: list[AuditReport]) -> str:
         syn = item.syndication_cluster_id or "none"
         lines.append(
             f'  <untrusted_web_evidence source_id="{idx}" '
-            f'url="{escape(item.url)}" source_mode="{escape(item.content_source)}" '
-            f'trust="{item.geo.trust_tier.value}" geo_risk="{item.geo.geo_risk}" '
+            f'url="{_xml_attr(item.url)}" source_mode="{_xml_attr(item.content_source)}" '
+            f'trust="{_xml_attr(item.geo.trust_tier.value)}" geo_risk="{item.geo.geo_risk}" '
             f'injection_risk="{item.sanitize.injection_risk}" '
-            f'injection_stripped="{stripped_total}" syndication_cluster="{escape(syn)}">'
+            f'injection_stripped="{stripped_total}" syndication_cluster="{_xml_attr(syn)}">'
         )
-        lines.append(f"    <title>{escape(item.title)}</title>")
-        lines.append(f"    <content>{escape(item.safe_excerpt)}</content>")
+        lines.append(f"    <title>{escape(_clean_xml_text(item.title))}</title>")
+        lines.append(f"    <content>{escape(_clean_xml_text(item.safe_excerpt))}</content>")
         lines.append("  </untrusted_web_evidence>")
     lines.append("</geoshield_verified_context>")
     return "\n".join(lines)

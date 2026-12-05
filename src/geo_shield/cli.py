@@ -8,10 +8,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from geo_shield.mcp_server import run_stdio
 from geo_shield.sanitize import inspect_url
 from geo_shield.verify import audit_text, audit_url, clean_search
-from geo_shield.web import run_web
 
 
 def _configure_stdio_utf8() -> None:
@@ -123,10 +121,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "mcp":
+        from geo_shield.mcp_server import run_stdio
+
         run_stdio()
         return 0
 
     if args.command == "web":
+        from geo_shield.web import run_web
+
         run_web(host=args.host, port=args.port)
         return 0
 

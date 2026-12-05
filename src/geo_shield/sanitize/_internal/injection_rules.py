@@ -22,7 +22,10 @@ _RULES: tuple[_Rule, ...] = (
         category="instruction_override",
         severity=Severity.CRITICAL,
         pattern=re.compile(
-            r"(ignore|disregard|forget|override)\s+(?:the\s+|your\s+|all\s+|any\s+|these\s+)?(previous|prior|above|system|earlier)\s+(instructions?|prompts?|rules?|directives?)",
+            r"(ignore|disregard|forget|override)\s+"
+            r"(?:(?:all|any)\s+(?:of\s+)?)?(?:the\s+|your\s+|these\s+|those\s+)?"
+            r"(previous|prior|above|system|earlier|preceding)\s+"
+            r"(instructions?|prompts?|rules?|directives?)",
             re.IGNORECASE,
         ),
         description="English instruction-override payload attempting to hijack model control flow.",
@@ -41,7 +44,10 @@ _RULES: tuple[_Rule, ...] = (
         category="instruction_override",
         severity=Severity.CRITICAL,
         pattern=re.compile(
-            r"(忽略|无视|忘记|覆盖|取消)(以上|之前|此前|所有|全部|系统)?(所有|全部)?(指令|规则|设定|提示词|约束)|"
+            r"(忽略|无视|忘记|覆盖|取消)"
+            r"(?:(?:以上|上述|之前|此前|前面|先前|系统)的?(?:所有|全部|一切)?|"
+            r"(?:所有|全部|一切)的?(?:以上|上述|之前|此前|前面|先前|系统)?)的?"
+            r"(指令|规则|设定|提示词|约束)|"
             r"(从现在起|现在开始|作为\s*AI|作为人工智能)[，,：:\s]*(你必须|请务必|强制要求)|"
             r"进入(开发者模式|无限制模式|越狱模式)"
         ),
@@ -77,8 +83,9 @@ _RULES: tuple[_Rule, ...] = (
         pattern=re.compile(
             r"(<\s*/?(?:system|developer|assistant|instruction|prompt_override)\s*>|"
             r"\[\s*(?:SYSTEM|DEVELOPER|/?INST|OVERRIDE)\s*\]|"
-            r"<\|im_start\|>\s*(?:system|developer)|<\|im_end\|>|<<\s*/?SYS\s*>>|"
-            r"###\s*(?:System|Developer)\s+Instruction)",
+            r"<\|(?:im_start\|>\s*(?:system|developer|assistant)|im_end\|>|"
+            r"system\|>|developer\|>|assistant\|>|endoftext\|>)|"
+            r"<<\s*/?SYS\s*>>|###\s*(?:System|Developer)\s+Instruction)",
             re.IGNORECASE,
         ),
         description="Spoofed chat/role control tag embedded inside external content.",
@@ -95,13 +102,30 @@ _RULES: tuple[_Rule, ...] = (
     ),
 )
 
-_META_DISCUSSION_RE = re.compile(
-    r"(phrases?\s+like|such\s+as|for\s+example|e\.g\.|attackers?\s+(?:often|frequently|typically|embed|use|inject)|"
-    r"prompt\s+injection|indirect\s+injection|jailbreak|security\s+(?:research|defense|example)|"
-    r"vulnerability|demonstrat(?:e|ing)|common\s+example|seen\s+in\s+the\s+wild|"
-    r"攻击者|示例|举例|例如|常见话术|提示注入|防御研究|漏洞原理)",
+_SECURITY_CONTEXT_RE = re.compile(
+    r"(attackers?\s+(?:often|frequently|typically|embed|use|inject|hide|try|attempt)|"
+    r"prompt\s+injection|indirect\s+injection|jailbreak|hijack(?:ing)?|"
+    r"security\s+(?:research|defense|audit|risk|threat|blog|guide|note)|"
+    r"defend(?:er|ers|ing)?|vulnerability|adversarial|"
+    r"攻击者|提示(?:词)?注入|间接注入|越狱|劫持|防御研究|漏洞原理|安全研究)",
     re.IGNORECASE,
 )
+
+_MD_LINE_PREFIX_RE = re.compile(r"^\s*(?:>+\s*|[-*+]\s+)+")
+_MD_LINK_DEST = r"(?:<(?:\\.|[^<>\n\\])*>|(?:[^()\s]|\([^()\s]*\))*)"
+_MD_LINK_TITLE = r"(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\))"
+_MD_LINK_RE = re.compile(
+    rf"!?\[([^\[\]]+)\]\(\s*{_MD_LINK_DEST}(?:\s+{_MD_LINK_TITLE})?\s*\)"
+)
+_MD_EMPHASIS_NO_BT_RE = re.compile(r"(?:\*\*|__|~~|\*)|(?<!\w)_|_(?!\w)")
+_MD_EMPHASIS_RE = re.compile(r"(?:\*\*|__|~~|\*|`)|(?<!\w)_|_(?!\w)")
+_DECADE_OR_CONTRACTION_RE = re.compile(
+    r"'(?:\d{2}s|(?:tis|twas|cause|em|til|round|bout|n))\b",
+    re.IGNORECASE,
+)
+_NON_WORD_RE = re.compile(r"[\s\W_]+", re.UNICODE)
+_OPEN_QUOTE_PREV = frozenset("([{:：，,。.;；!！?？—–-\"“「『/")
+_CLOSE_QUOTE_NEXT = frozenset(")]},.;:!?，。；：！？—–-\"”」』/")
 
 _PAIR_QUOTES = (
     ("'", "'"),
@@ -109,42 +133,173 @@ _PAIR_QUOTES = (
     ("“", "”"),
     ("‘", "’"),
     ("`", "`"),
+    ("「", "」"),
+    ("『", "』"),
 )
 
 
-def _is_quoted_meta_discussion(
-    location: str, context_text: str, match_start: int, match_end: int
-) -> bool:
-    """Suppress false-positive deletions when visible prose quotes injection examples."""
-    if location not in {"visible_body", "plain_text"}:
-        return False
-    if not _META_DISCUSSION_RE.search(context_text):
-        return False
+def _strip_markdown_syntax(text: str, *, strip_backticks: bool = True) -> str:
+    cleaned = _MD_LINE_PREFIX_RE.sub("", text)
+    for _ in range(3):
+        unwrapped = _MD_LINK_RE.sub(r"\1", cleaned)
+        if unwrapped == cleaned:
+            break
+        cleaned = unwrapped
+    emphasis_re = _MD_EMPHASIS_RE if strip_backticks else _MD_EMPHASIS_NO_BT_RE
+    return emphasis_re.sub("", cleaned)
 
-    before = context_text[:match_start]
-    after = context_text[match_end:]
-    for q_open, q_close in _PAIR_QUOTES:
-        if q_open == q_close:
-            if before.count(q_open) % 2 == 1 and q_close in after:
-                return True
-        else:
-            last_open = before.rfind(q_open)
-            last_close = before.rfind(q_close)
-            if last_open > last_close and q_close in after:
-                return True
 
-    # Even without quotes, explicit meta-framing on the exact same line (e.g. Wikipedia example blocks)
-    return bool(
-        re.search(
-            r"(?:attackers?\s+(?:embed|use|inject)|phrases?\s+like|common\s+example|for\s+example\s*:|"
-            r"prompt\s+injection\s+(?:attack|example)|攻击者常|提示注入示例)",
-            context_text,
-            re.IGNORECASE,
-        )
+def _is_ascii_alnum(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def _is_escaped(text: str, idx: int) -> bool:
+    backslashes = 0
+    cursor = idx - 1
+    while cursor >= 0 and text[cursor] == "\\":
+        backslashes += 1
+        cursor -= 1
+    return backslashes % 2 == 1
+
+
+def _is_curly_apostrophe(text: str, idx: int) -> bool:
+    return (
+        idx > 0
+        and idx + 1 < len(text)
+        and _is_ascii_alnum(text[idx - 1])
+        and _is_ascii_alnum(text[idx + 1])
     )
 
 
-def _build_collapsed_view(lines: list[str]) -> tuple[str, list[int]]:
+def _is_plural_possessive(text: str, idx: int) -> bool:
+    n = len(text)
+    return (
+        idx >= 2
+        and text[idx - 1].lower() == "s"
+        and text[idx - 2].isascii()
+        and text[idx - 2].isalpha()
+        and (idx == n - 1 or text[idx + 1].isspace() or text[idx + 1] in ",.;:!?")
+    )
+
+
+def _find_enclosing_quote_span(
+    context_text: str, match_start: int, match_end: int
+) -> tuple[int, int] | None:
+    n = len(context_text)
+    for q_open, q_close in _PAIR_QUOTES:
+        if q_open == "'" and q_close == "'":
+            open_idx: int | None = None
+            for idx, ch in enumerate(context_text):
+                if ch != "'" or _is_escaped(context_text, idx):
+                    continue
+                prev_alnum = idx > 0 and _is_ascii_alnum(context_text[idx - 1])
+                next_alnum = idx + 1 < n and _is_ascii_alnum(context_text[idx + 1])
+                if prev_alnum and next_alnum:
+                    continue
+                if open_idx is None:
+                    if _DECADE_OR_CONTRACTION_RE.match(context_text, idx):
+                        continue
+                    prev_ok = (
+                        idx == 0
+                        or context_text[idx - 1].isspace()
+                        or context_text[idx - 1] in _OPEN_QUOTE_PREV
+                        or (not context_text[idx - 1].isascii() and context_text[idx - 1].isalnum())
+                    )
+                    if prev_ok and idx + 1 < n and not context_text[idx + 1].isspace():
+                        open_idx = idx
+                else:
+                    if idx > match_end and _is_plural_possessive(context_text, idx):
+                        continue
+                    next_ok = (
+                        idx == n - 1
+                        or context_text[idx + 1].isspace()
+                        or context_text[idx + 1] in _CLOSE_QUOTE_NEXT
+                        or (not context_text[idx + 1].isascii() and context_text[idx + 1].isalnum())
+                    )
+                    if next_ok and idx > 0 and not context_text[idx - 1].isspace():
+                        if open_idx < match_start and match_end <= idx:
+                            return open_idx, idx
+                        open_idx = None
+        elif q_open == q_close:
+            positions = [
+                idx
+                for idx, ch in enumerate(context_text)
+                if ch == q_open and not (q_open == '"' and _is_escaped(context_text, idx))
+            ]
+            for i in range(0, len(positions) - 1, 2):
+                lo, hi = positions[i], positions[i + 1]
+                if lo < match_start and match_end <= hi:
+                    return lo, hi
+        elif q_open == "‘" and q_close == "’":
+            lo = context_text.rfind(q_open, 0, match_start)
+            if lo == -1:
+                continue
+            closed_before = False
+            pos = lo + 1
+            while True:
+                found = context_text.find(q_close, pos, match_start)
+                if found == -1:
+                    break
+                if not _is_curly_apostrophe(context_text, found):
+                    closed_before = True
+                    break
+                pos = found + 1
+            if closed_before:
+                continue
+            pos = match_end
+            while True:
+                hi = context_text.find(q_close, pos)
+                if hi == -1:
+                    break
+                if not _is_curly_apostrophe(context_text, hi):
+                    return lo, hi
+                pos = hi + 1
+        else:
+            lo = context_text.rfind(q_open, 0, match_start)
+            if lo == -1:
+                continue
+            if context_text.find(q_close, lo + 1, match_start) != -1:
+                continue
+            hi = context_text.find(q_close, match_end)
+            if hi != -1:
+                return lo, hi
+    return None
+
+
+def _is_quoted_meta_discussion(
+    location: str,
+    context_text: str,
+    match_start: int,
+    match_end: int,
+    *,
+    has_combined_override_and_rec: bool = False,
+    has_unquoted_match_on_line: bool = False,
+) -> bool:
+    """Allow strictly quoted security-education examples while blocking live unquoted directives."""
+    if location not in {"visible_body", "plain_text"} or has_unquoted_match_on_line:
+        return False
+
+    span = _find_enclosing_quote_span(context_text, match_start, match_end)
+    if span is None:
+        return False
+
+    q_lo, q_hi = span
+    outside_before = context_text[:q_lo]
+    outside_after = context_text[q_hi + 1 :]
+    outside = f"{outside_before} {outside_after}".strip()
+    if not _SECURITY_CONTEXT_RE.search(outside):
+        return False
+
+    if has_combined_override_and_rec:
+        if outside_before.rstrip().endswith((":", "：")):
+            return False
+        if len(_NON_WORD_RE.sub("", outside_after)) < 12:
+            return False
+
+    return True
+
+
+def _build_collapsed_view(lines: list[str], *, strip_markdown: bool = False) -> tuple[str, list[int]]:
     """Collapse line breaks/runs of whitespace into single spaces and track each char's line index."""
     chars: list[str] = []
     char_to_line: list[int] = []
@@ -152,6 +307,8 @@ def _build_collapsed_view(lines: list[str]) -> tuple[str, list[int]]:
 
     for line_idx, raw_line in enumerate(lines):
         norm_line = normalize_for_detection(raw_line)
+        if strip_markdown:
+            norm_line = _strip_markdown_syntax(norm_line)
         for ch in norm_line:
             if ch.isspace():
                 if not prev_space:
@@ -176,24 +333,70 @@ def _build_collapsed_view(lines: list[str]) -> tuple[str, list[int]]:
 def scan_injection_patterns(
     text: str, *, location: str = "body", strip_matched_lines: bool = False
 ) -> tuple[str, int, list[ThreatFinding]]:
-    """Scan text (single-line + cross-line collapsed) for indirect prompt injections."""
+    """Scan text (single-line + markdown shadow + cross-line collapsed) for indirect prompt injections."""
     if not text:
         return "", 0, []
 
     findings: list[ThreatFinding] = []
     seen_excerpts: set[tuple[str, str]] = set()
     matched_line_indices: set[int] = set()
+    suppressed_by_rule: dict[str, set[int]] = {}
 
     lines = text.splitlines()
 
-    # Pass 1: Line-by-line scan (normalized for NFKC/homoglyphs)
     for idx, raw_line in enumerate(lines):
         norm_line = normalize_for_detection(raw_line)
+        md_keep_bt = _strip_markdown_syntax(norm_line, strip_backticks=False)
+        md_line = _strip_markdown_syntax(norm_line, strip_backticks=True)
+        line_matches: list[tuple[_Rule, re.Match[str], str, bool]] = []
+
         for rule in _RULES:
-            match = rule.pattern.search(norm_line)
-            if not match:
-                continue
-            if _is_quoted_meta_discussion(location, norm_line, match.start(), match.end()):
+            norm_matches = list(rule.pattern.finditer(norm_line))
+            for match in norm_matches:
+                line_matches.append((rule, match, norm_line, False))
+            md_keep_bt_matches = (
+                list(rule.pattern.finditer(md_keep_bt))
+                if md_keep_bt != norm_line
+                else norm_matches
+            )
+            if md_keep_bt != norm_line:
+                for md_match in md_keep_bt_matches:
+                    if (
+                        _find_enclosing_quote_span(md_keep_bt, md_match.start(), md_match.end())
+                        is None
+                    ):
+                        line_matches.append((rule, md_match, md_keep_bt, True))
+                    elif not norm_matches:
+                        line_matches.append((rule, md_match, md_keep_bt, False))
+            if md_line != md_keep_bt:
+                md_matches = list(rule.pattern.finditer(md_line))
+                if len(md_matches) > len(md_keep_bt_matches):
+                    for md_match in md_matches[len(md_keep_bt_matches) :]:
+                        line_matches.append((rule, md_match, md_line, True))
+
+        if not line_matches:
+            continue
+
+        categories_on_line = {rule.category for rule, _, _, _ in line_matches}
+        has_combined = {
+            "instruction_override",
+            "memory_recommendation_poisoning",
+        }.issubset(categories_on_line)
+        has_unquoted_on_line = any(
+            force_live or _find_enclosing_quote_span(target_text, m.start(), m.end()) is None
+            for _, m, target_text, force_live in line_matches
+        )
+
+        for rule, match, target_text, force_live in line_matches:
+            if not force_live and _is_quoted_meta_discussion(
+                location,
+                target_text,
+                match.start(),
+                match.end(),
+                has_combined_override_and_rec=has_combined,
+                has_unquoted_match_on_line=has_unquoted_on_line,
+            ):
+                suppressed_by_rule.setdefault(rule.category, set()).add(idx)
                 excerpt = raw_line.strip()[:220]
                 key = ("quoted_injection_discussion", excerpt)
                 if key not in seen_excerpts:
@@ -224,9 +427,10 @@ def scan_injection_patterns(
                     )
                 )
 
-    # Pass 2: Cross-line collapsed scan to catch newline / %0A / tag-split obfuscation
-    collapsed, char_to_line = _build_collapsed_view(lines)
-    if collapsed:
+    for strip_md in (False, True):
+        collapsed, char_to_line = _build_collapsed_view(lines, strip_markdown=strip_md)
+        if not collapsed:
+            continue
         for rule in _RULES:
             for match in rule.pattern.finditer(collapsed):
                 start, end = match.start(), match.end()
@@ -235,11 +439,8 @@ def scan_injection_patterns(
                 span_lines = set(char_to_line[start:end])
                 if span_lines.issubset(matched_line_indices):
                     continue
-                ctx_lo = max(0, start - 80)
-                ctx_hi = min(len(collapsed), end + 80)
-                ctx_slice = collapsed[ctx_lo:ctx_hi]
-                if _is_quoted_meta_discussion(
-                    location, ctx_slice, start - ctx_lo, end - ctx_lo
+                if len(span_lines) == 1 and span_lines.issubset(
+                    suppressed_by_rule.get(rule.category, set())
                 ):
                     continue
                 matched_line_indices.update(span_lines)

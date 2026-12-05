@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -90,11 +91,22 @@ def create_fastapi_app() -> FastAPI:
 
     @app.post("/api/search")
     def api_search(req: SearchRequest) -> dict[str, object]:
-        rep = clean_search(
-            query=req.query,
-            max_results=req.max_results,
-            searxng_url=req.searxng_url,
-        )
+        configured = os.getenv("GEOSHIELD_SEARXNG_URL", "").strip().rstrip("/")
+        if req.searxng_url is not None and req.searxng_url.strip():
+            requested = req.searxng_url.strip().rstrip("/")
+            if not configured or requested != configured:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Client-supplied searxng_url is not allowed; configure GEOSHIELD_SEARXNG_URL on the server.",
+                )
+        try:
+            rep = clean_search(
+                query=req.query,
+                max_results=req.max_results,
+                searxng_url=configured or None,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         return rep.model_dump(mode="json")
 
     return app

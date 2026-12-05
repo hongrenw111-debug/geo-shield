@@ -17,6 +17,13 @@ DEFAULT_HIGH_TRUST_DOMAINS: tuple[str, ...] = (
     "wikipedia.org",
     "developer.mozilla.org",
     "docs.python.org",
+    "aistudio.google.com",
+    "ai.google.dev",
+    "developers.google.com",
+    "docs.anthropic.com",
+    "platform.openai.com",
+    "learn.microsoft.com",
+    "developer.apple.com",
     "w3.org",
     "nist.gov",
     "ietf.org",
@@ -99,7 +106,10 @@ class DomainRegistry:
         if not url:
             return SourceTrustTier.NEUTRAL, 0, []
 
-        parsed = urlparse(url.strip())
+        try:
+            parsed = urlparse(url.strip())
+        except ValueError:
+            return SourceTrustTier.NEUTRAL, 0, []
         host = (parsed.hostname or "").lower().rstrip(".")
         path = (parsed.path or "").lower()
         hits: list[SignalHit] = []
